@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Claude Code Agent Architecture - Interactive 3D Visualization</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0A0A1A;
+      color: #FAFAFA;
+      font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden;
+    }
+    #canvas-container { width: 100vw; height: 100vh; position: fixed; top: 0; left: 0; }
+    canvas { display: block; }
+
+    /* Header */
+    #header {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      padding: 16px 24px;
+      background: linear-gradient(180deg, rgba(10,10,26,0.95) 0%, rgba(10,10,26,0) 100%);
+      pointer-events: none;
+    }
+    #header h1 {
+      font-size: 20px; font-weight: 700; letter-spacing: 0.5px;
+      background: linear-gradient(135deg, #C9A227, #E8A838);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    #header p { font-size: 12px; color: #737373; margin-top: 4px; }
+
+    /* Legend */
+    #legend {
+      position: fixed; bottom: 20px; left: 20px; z-index: 100;
+      background: rgba(20, 20, 40, 0.92);
+      border: 1px solid rgba(201, 162, 39, 0.2);
+      border-radius: 12px;
+      padding: 16px;
+      backdrop-filter: blur(12px);
+      min-width: 220px;
+      transition: transform 0.3s ease;
+    }
+    #legend h3 {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px;
+      color: #737373; margin-bottom: 10px;
+    }
+    .legend-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 5px 0; font-size: 12px; color: #A3A3A3;
+      cursor: pointer; transition: color 0.2s;
+    }
+    .legend-item:hover { color: #FAFAFA; }
+    .legend-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .legend-item.dimmed { opacity: 0.3; }
+
+    /* Info Panel */
+    #info-panel {
+      position: fixed; top: 80px; right: 20px; z-index: 100;
+      background: rgba(20, 20, 40, 0.95);
+      border: 1px solid rgba(201, 162, 39, 0.3);
+      border-radius: 12px;
+      padding: 0;
+      backdrop-filter: blur(16px);
+      max-width: 380px;
+      min-width: 320px;
+      transform: translateX(420px);
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      overflow: hidden;
+    }
+    #info-panel.visible { transform: translateX(0); }
+    #info-panel-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    #info-panel-header h2 { font-size: 16px; font-weight: 600; }
+    #info-panel-type {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+      padding: 3px 8px; border-radius: 4px;
+      background: rgba(201, 162, 39, 0.15); color: #C9A227;
+    }
+    #info-panel-close {
+      background: none; border: none; color: #737373; font-size: 18px;
+      cursor: pointer; padding: 4px 8px; border-radius: 4px;
+      transition: all 0.2s;
+    }
+    #info-panel-close:hover { background: rgba(255,255,255,0.05); color: #FFF; }
+    #info-panel-body { padding: 16px 20px; max-height: 60vh; overflow-y: auto; }
+    #info-panel-body::-webkit-scrollbar { width: 4px; }
+    #info-panel-body::-webkit-scrollbar-thumb { background: rgba(201,162,39,0.3); border-radius: 2px; }
+    .info-desc { font-size: 13px; color: #A3A3A3; line-height: 1.6; margin-bottom: 16px; }
+    .info-section { margin-bottom: 14px; }
+    .info-section-title {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px;
+      color: #737373; margin-bottom: 6px;
+    }
+    .info-tag {
+      display: inline-block; font-size: 11px;
+      padding: 2px 8px; border-radius: 4px; margin: 2px 4px 2px 0;
+      background: rgba(255,255,255,0.06); color: #A3A3A3;
+    }
+    .info-tag.highlight { background: rgba(201,162,39,0.15); color: #E8A838; }
+    .info-list { list-style: none; padding: 0; }
+    .info-list li {
+      font-size: 12px; color: #A3A3A3; padding: 4px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+      display: flex; justify-content: space-between;
+    }
+    .info-list li span:last-child { color: #FAFAFA; font-weight: 500; }
+
+    /* Controls */
+    #controls {
+      position: fixed; top: 80px; left: 20px; z-index: 100;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .ctrl-btn {
+      background: rgba(20, 20, 40, 0.85);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: #A3A3A3; font-size: 11px;
+      cursor: pointer; transition: all 0.2s;
+      backdrop-filter: blur(8px);
+      display: flex; align-items: center; gap: 8px;
+    }
+    .ctrl-btn:hover { background: rgba(30, 30, 55, 0.9); color: #FFF; border-color: rgba(201,162,39,0.3); }
+    .ctrl-btn.active { border-color: rgba(201,162,39,0.5); color: #C9A227; }
+    .ctrl-dot { width: 6px; height: 6px; border-radius: 50%; }
+
+    /* Tooltip */
+    #tooltip {
+      position: fixed; z-index: 200;
+      background: rgba(15, 15, 30, 0.95);
+      border: 1px solid rgba(201, 162, 39, 0.25);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+    #tooltip.visible { opacity: 1; }
+    #tooltip .tt-name { font-weight: 600; color: #FAFAFA; }
+    #tooltip .tt-type { font-size: 10px; color: #737373; margin-top: 2px; }
+
+    /* Instructions */
+    #instructions {
+      position: fixed; bottom: 20px; right: 20px; z-index: 100;
+      font-size: 11px; color: #525252;
+      text-align: right; line-height: 1.8;
+    }
+    kbd {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-family: inherit;
+    }
+
+    /* Loading */
+    #loading {
+      position: fixed; inset: 0; z-index: 999;
+      background: #0A0A1A;
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px;
+      transition: opacity 0.6s;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    .loader {
+      width: 40px; height: 40px;
+      border: 3px solid rgba(201,162,39,0.15);
+      border-top-color: #C9A227;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { font-size: 13px; color: #737373; }
+  </style>
+</head>
+<body>
+  <div id="loading"><div class="loader"></div><p>Loading visualization...</p></div>
+  <div id="canvas-container"></div>
+
+  <div id="header">
+    <h1>Claude Code Agent Architecture</h1>
+    <p>Skills, Sub-Agents & Agent Teams - Interactive 3D Visualization</p>
+  </div>
+
+  <div id="controls">
+    <button class="ctrl-btn active" data-layer="all" onclick="toggleLayer('all')">
+      <span class="ctrl-dot" style="background:#C9A227"></span> All Layers
+    </button>
+    <button class="ctrl-btn" data-layer="subagents" onclick="toggleLayer('subagents')">
+      <span class="ctrl-dot" style="background:#3B82F6"></span> Sub-Agents
+    </button>
+    <button class="ctrl-btn" data-layer="skills" onclick="toggleLayer('skills')">
+      <span class="ctrl-dot" style="background:#10B981"></span> Skills
+    </button>
+    <button class="ctrl-btn" data-layer="teams" onclick="toggleLayer('teams')">
+      <span class="ctrl-dot" style="background:#A855F7"></span> Agent Teams
+    </button>
+    <button class="ctrl-btn" data-layer="flow" onclick="toggleLayer('flow')">
+      <span class="ctrl-dot" style="background:#F59E0B"></span> Data Flow
+    </button>
+    <button class="ctrl-btn" data-layer="autoRotate" onclick="toggleAutoRotate()">
+      <span class="ctrl-dot" style="background:#EF4444"></span> Auto Rotate
+    </button>
+  </div>
+
+  <div id="legend">
+    <h3>Architecture</h3>
+    <div class="legend-item" data-filter="core"><span class="legend-dot" style="background:#C9A227"></span>Main Session</div>
+    <div class="legend-item" data-filter="builtin"><span class="legend-dot" style="background:#3B82F6"></span>Built-in Sub-Agent</div>
+    <div class="legend-item" data-filter="custom"><span class="legend-dot" style="background:#06B6D4"></span>Custom Sub-Agent</div>
+    <div class="legend-item" data-filter="skill"><span class="legend-dot" style="background:#10B981"></span>Skill</div>
+    <div class="legend-item" data-filter="team"><span class="legend-dot" style="background:#A855F7"></span>Team Component</div>
+    <div class="legend-item" data-filter="tool"><span class="legend-dot" style="background:#F59E0B"></span>Tool / Capability</div>
+  </div>
+
+  <div id="info-panel">
+    <div id="info-panel-header">
+      <div>
+        <span id="info-panel-type">NODE</span>
+        <h2 id="info-panel-title">Select a node</h2>
+      </div>
+      <button id="info-panel-close" onclick="closeInfoPanel()">&times;</button>
+    </div>
+    <div id="info-panel-body"></div>
+  </div>
+
+  <div id="tooltip">
+    <div class="tt-name"></div>
+    <div class="tt-type"></div>
+  </div>
+
+  <div id="instructions">
+    <kbd>Click</kbd> node for details &middot; <kbd>Drag</kbd> to orbit<br>
+    <kbd>Scroll</kbd> to zoom &middot; <kbd>Esc</kbd> close panel
+  </div>
+
+  <!-- Import Map for Three.js -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+    // ─── DATA MODEL ───────────────────────────────────────────────
+    const NODES = [
+      // Core
+      {
+        id: 'core', name: 'Claude Code Session', type: 'core',
+        color: '#C9A227', size: 1.8, position: [0, 0, 0],
+        description: 'The main Claude Code interactive session. Serves as the central hub that coordinates skills, sub-agents, and agent teams.',
+        details: {
+          'Role': 'Central orchestrator',
+          'Context': 'Full conversation history',
+          'Capabilities': 'All tools available',
+          'System Prompt': 'Claude Code system prompt',
+          'Memory': 'CLAUDE.md, MCP servers, skills',
+        },
+        tags: ['orchestrator', 'interactive', 'full-context']
+      },
+
+      // Built-in Sub-Agents
+      {
+        id: 'explore', name: 'Explore', type: 'builtin',
+        color: '#06B6D4', size: 0.9, position: [5, 0.5, 0],
+        description: 'Fast, read-only agent optimized for searching and analyzing codebases. Uses Haiku model for speed and low latency.',
+        details: {
+          'Model': 'Haiku (fast)',
+          'Tools': 'Read-only (no Write/Edit)',
+          'Purpose': 'File discovery, code search',
+          'Thoroughness': 'quick / medium / very thorough',
+        },
+        tags: ['read-only', 'haiku', 'fast', 'search']
+      },
+      {
+        id: 'plan', name: 'Plan', type: 'builtin',
+        color: '#3B82F6', size: 0.85, position: [3.5, 0.5, 3.5],
+        description: 'Research agent used during plan mode to gather context before presenting a plan. Read-only exploration.',
+        details: {
+          'Model': 'Inherits from parent',
+          'Tools': 'Read-only (no Write/Edit)',
+          'Purpose': 'Codebase research for planning',
+          'Trigger': 'Plan mode activation',
+        },
+        tags: ['read-only', 'planning', 'research']
+      },
+      {
+        id: 'general', name: 'General-Purpose', type: 'builtin',
+        color: '#10B981', size: 1.0, position: [0, 0.5, 5],
+        description: 'Capable agent for complex, multi-step tasks requiring both exploration and action. Full tool access.',
+        details: {
+          'Model': 'Inherits from parent',
+          'Tools': 'All tools',
+          'Purpose': 'Complex research & code modifications',
+          'Context': 'Own context window',
+        },
+        tags: ['full-access', 'multi-step', 'versatile']
+      },
+      {
+        id: 'bash_agent', name: 'Bash', type: 'builtin',
+        color: '#F97316', size: 0.65, position: [-3.5, 0.5, 3.5],
+        description: 'Command execution specialist for running bash commands in a separate context.',
+        details: {
+          'Model': 'Inherits from parent',
+          'Tools': 'Bash',
+          'Purpose': 'Terminal operations',
+        },
+        tags: ['terminal', 'commands']
+      },
+      {
+        id: 'guide', name: 'Claude Code Guide', type: 'builtin',
+        color: '#8B5CF6', size: 0.6, position: [-5, 0.5, 0],
+        description: 'Answers questions about Claude Code features, hooks, slash commands, MCP servers, settings, and IDE integrations.',
+        details: {
+          'Model': 'Haiku',
+          'Tools': 'Read-only + WebSearch',
+          'Purpose': 'Feature documentation',
+        },
+        tags: ['haiku', 'help', 'documentation']
+      },
+      {
+        id: 'statusline', name: 'Statusline Setup', type: 'builtin',
+        color: '#64748B', size: 0.5, position: [-3.5, 0.5, -3.5],
+        description: 'Configures the user\'s Claude Code status line setting.',
+        details: {
+          'Model': 'Sonnet',
+          'Tools': 'Read, Edit',
+          'Purpose': 'Status line configuration',
+        },
+        tags: ['sonnet', 'config']
+      },
+
+      // Custom Sub-Agents (examples from docs)
+      {
+        id: 'custom_reviewer', name: 'Code Reviewer', type: 'custom',
+        color: '#14B8A6', size: 0.75, position: [3.5, -1, -3.5],
+        description: 'Custom sub-agent example: Expert code review specialist with read-only tools, focused on quality, security, and maintainability.',
+        details: {
+          'Model': 'Configurable',
+          'Location': '.claude/agents/ or ~/.claude/agents/',
+          'Tools': 'Read, Grep, Glob, Bash',
+          'Permission': 'Customizable',
+          'Memory': 'Optional persistent memory',
+        },
+        tags: ['custom', 'review', 'configurable']
+      },
+      {
+        id: 'custom_debugger', name: 'Debugger', type: 'custom',
+        color: '#EC4899', size: 0.75, position: [0, -1, -5],
+        description: 'Custom sub-agent example: Debugging specialist for root cause analysis with full edit capabilities.',
+        details: {
+          'Model': 'Configurable',
+          'Tools': 'Read, Edit, Bash, Grep, Glob',
+          'Approach': 'Root cause analysis',
+        },
+        tags: ['custom', 'debug', 'edit-capable']
+      },
+
+      // Skills by location tier
+      {
+        id: 'skill_enterprise', name: 'Enterprise Skills', type: 'skill',
+        color: '#EF4444', size: 0.7, position: [7, 3, 0],
+        description: 'Highest priority skills deployed organization-wide through managed settings. Available to all users.',
+        details: {
+          'Priority': '1 (Highest)',
+          'Location': 'Managed settings',
+          'Scope': 'All org users',
+          'Override': 'Overrides all other tiers',
+        },
+        tags: ['enterprise', 'managed', 'priority-1']
+      },
+      {
+        id: 'skill_personal', name: 'Personal Skills', type: 'skill',
+        color: '#F59E0B', size: 0.7, position: [5, 3, 5],
+        description: 'User-level skills available across all your projects. Stored in ~/.claude/skills/.',
+        details: {
+          'Priority': '2',
+          'Location': '~/.claude/skills/<name>/SKILL.md',
+          'Scope': 'All your projects',
+        },
+        tags: ['personal', 'user-level', 'priority-2']
+      },
+      {
+        id: 'skill_project', name: 'Project Skills', type: 'skill',
+        color: '#22C55E', size: 0.7, position: [0, 3, 7],
+        description: 'Project-specific skills committed to version control. Available to the whole team.',
+        details: {
+          'Priority': '3',
+          'Location': '.claude/skills/<name>/SKILL.md',
+          'Scope': 'This project only',
+          'Version Control': 'Committable',
+        },
+        tags: ['project', 'team-shared', 'priority-3']
+      },
+      {
+        id: 'skill_plugin', name: 'Plugin Skills', type: 'skill',
+        color: '#6366F1', size: 0.7, position: [-5, 3, 5],
+        description: 'Skills from installed plugins. Namespaced as plugin-name:skill-name to avoid conflicts.',
+        details: {
+          'Priority': '4 (Lowest)',
+          'Location': '<plugin>/skills/<name>/SKILL.md',
+          'Scope': 'Where plugin is enabled',
+          'Namespace': 'plugin-name:skill-name',
+        },
+        tags: ['plugin', 'namespaced', 'priority-4']
+      },
+
+      // Skill concepts
+      {
+        id: 'skill_inline', name: 'Inline Execution', type: 'skill',
+        color: '#34D399', size: 0.5, position: [-7, 3, 0],
+        description: 'Skills run inline in the main conversation context. Claude applies skill instructions alongside your conversation.',
+        details: {
+          'Context': 'Main conversation',
+          'Type': 'Reference / guidelines',
+          'Example': 'API conventions, style guides',
+        },
+        tags: ['inline', 'reference']
+      },
+      {
+        id: 'skill_forked', name: 'Forked Execution', type: 'skill',
+        color: '#A78BFA', size: 0.5, position: [-5, 3, -5],
+        description: 'Skills with context: fork run in an isolated sub-agent. The skill content becomes the sub-agent\'s task prompt.',
+        details: {
+          'Context': 'Isolated (forked)',
+          'Frontmatter': 'context: fork',
+          'Agent': 'Configurable (Explore, Plan, etc.)',
+          'No Access': 'Conversation history',
+        },
+        tags: ['forked', 'isolated', 'subagent']
+      },
+
+      // Agent Team Components
+      {
+        id: 'team_lead', name: 'Team Lead', type: 'team',
+        color: '#A855F7', size: 1.1, position: [0, -4, 0],
+        description: 'The main Claude Code session that creates the team, spawns teammates, and coordinates work. Fixed for the team\'s lifetime.',
+        details: {
+          'Role': 'Orchestrator',
+          'Can': 'Spawn, message, manage tasks',
+          'Mode': 'Normal or Delegate mode',
+          'Cleanup': 'Only lead can clean up team',
+        },
+        tags: ['lead', 'orchestrator', 'fixed']
+      },
+      {
+        id: 'team_mate1', name: 'Teammate A', type: 'team',
+        color: '#C084FC', size: 0.7, position: [4, -5, 2],
+        description: 'Independent Claude Code instance working on assigned tasks. Has own context window and can message other teammates directly.',
+        details: {
+          'Context': 'Independent context window',
+          'Communication': 'Direct messaging',
+          'Tasks': 'Self-claim from shared list',
+          'Cannot': 'Spawn sub-teams',
+        },
+        tags: ['teammate', 'independent', 'parallel']
+      },
+      {
+        id: 'team_mate2', name: 'Teammate B', type: 'team',
+        color: '#C084FC', size: 0.7, position: [-2, -5, 4],
+        description: 'Another independent teammate. Can work in parallel, share findings, and challenge other teammates\' conclusions.',
+        details: {
+          'Context': 'Independent context window',
+          'Communication': 'Direct messaging',
+          'Pattern': 'Parallel exploration',
+        },
+        tags: ['teammate', 'independent', 'parallel']
+      },
+      {
+        id: 'team_mate3', name: 'Teammate C', type: 'team',
+        color: '#C084FC', size: 0.7, position: [-4, -5, -2],
+        description: 'Teammates inherit the lead\'s permission settings and project context (CLAUDE.md, MCP, skills).',
+        details: {
+          'Permissions': 'Inherits from lead',
+          'Project Context': 'CLAUDE.md + MCP + Skills',
+          'NOT inherited': 'Lead conversation history',
+        },
+        tags: ['teammate', 'permissions']
+      },
+      {
+        id: 'task_list', name: 'Shared Task List', type: 'team',
+        color: '#D946EF', size: 0.55, position: [2, -6, -3],
+        description: 'Shared coordination mechanism. Tasks have three states: pending, in progress, and completed. Supports dependencies between tasks.',
+        details: {
+          'States': 'Pending / In Progress / Completed',
+          'Dependencies': 'Tasks can block other tasks',
+          'Claiming': 'File-locked to prevent races',
+          'Storage': '~/.claude/tasks/{team}//',
+        },
+        tags: ['coordination', 'shared-state']
+      },
+      {
+        id: 'mailbox', name: 'Mailbox', type: 'team',
+        color: '#F472B6', size: 0.5, position: [-1, -6.5, -4],
+        description: 'Messaging system for communication between agents. Supports direct messages and broadcasts to all teammates.',
+        details: {
+          'Types': 'Message (1:1) & Broadcast (1:all)',
+          'Delivery': 'Automatic',
+          'Idle Notify': 'Auto-notify lead on idle',
+        },
+        tags: ['messaging', 'communication']
+      },
+
+      // Key tools
+      {
+        id: 'tool_read', name: 'Read Tools', type: 'tool',
+        color: '#FBBF24', size: 0.35, position: [6.5, 1.5, -1],
+        description: 'Read, Glob, Grep - file reading and searching capabilities available to most sub-agents.',
+        details: { 'Includes': 'Read, Glob, Grep', 'Access': 'Most agents' },
+        tags: ['read-only']
+      },
+      {
+        id: 'tool_write', name: 'Write Tools', type: 'tool',
+        color: '#FB923C', size: 0.35, position: [6, 1.5, 2],
+        description: 'Edit, Write - file modification capabilities. Restricted from read-only agents.',
+        details: { 'Includes': 'Edit, Write', 'Restricted': 'Explore, Plan agents' },
+        tags: ['write', 'restricted']
+      },
+      {
+        id: 'tool_bash', name: 'Bash Tool', type: 'tool',
+        color: '#F97316', size: 0.35, position: [5, 1.5, 4],
+        description: 'Command execution tool. Can be restricted with PreToolUse hooks for validation.',
+        details: { 'Validation': 'PreToolUse hooks', 'Example': 'Read-only SQL queries' },
+        tags: ['bash', 'hookable']
+      },
+      {
+        id: 'tool_mcp', name: 'MCP Servers', type: 'tool',
+        color: '#818CF8', size: 0.35, position: [4, 1.5, 5.5],
+        description: 'Model Context Protocol servers providing additional tools and resources. Configured per-project or globally.',
+        details: { 'Scope': 'Global or per-agent', 'Background': 'Not available in background agents' },
+        tags: ['mcp', 'extensible']
+      },
+    ];
+
+    // Connection definitions
+    const CONNECTIONS = [
+      // Core to built-in sub-agents (delegation)
+      { from: 'core', to: 'explore', type: 'delegation', label: 'delegates search' },
+      { from: 'core', to: 'plan', type: 'delegation', label: 'delegates planning' },
+      { from: 'core', to: 'general', type: 'delegation', label: 'delegates complex tasks' },
+      { from: 'core', to: 'bash_agent', type: 'delegation', label: 'delegates commands' },
+      { from: 'core', to: 'guide', type: 'delegation', label: 'delegates help queries' },
+      { from: 'core', to: 'statusline', type: 'delegation', label: 'delegates config' },
+
+      // Core to custom agents
+      { from: 'core', to: 'custom_reviewer', type: 'delegation', label: 'delegates review' },
+      { from: 'core', to: 'custom_debugger', type: 'delegation', label: 'delegates debugging' },
+
+      // Core to skills
+      { from: 'core', to: 'skill_enterprise', type: 'skill_load', label: 'loads enterprise skills' },
+      { from: 'core', to: 'skill_personal', type: 'skill_load', label: 'loads personal skills' },
+      { from: 'core', to: 'skill_project', type: 'skill_load', label: 'loads project skills' },
+      { from: 'core', to: 'skill_plugin', type: 'skill_load', label: 'loads plugin skills' },
+      { from: 'core', to: 'skill_inline', type: 'skill_load', label: 'inline execution' },
+
+      // Forked skills connect to sub-agents
+      { from: 'skill_forked', to: 'explore', type: 'fork', label: 'context: fork' },
+      { from: 'skill_forked', to: 'general', type: 'fork', label: 'context: fork' },
+
+      // Skills preloaded into agents
+      { from: 'skill_project', to: 'custom_reviewer', type: 'preload', label: 'preloaded skills' },
+
+      // Core to team lead
+      { from: 'core', to: 'team_lead', type: 'team_create', label: 'creates team' },
+
+      // Team lead to teammates
+      { from: 'team_lead', to: 'team_mate1', type: 'team_spawn', label: 'spawns' },
+      { from: 'team_lead', to: 'team_mate2', type: 'team_spawn', label: 'spawns' },
+      { from: 'team_lead', to: 'team_mate3', type: 'team_spawn', label: 'spawns' },
+
+      // Team shared resources
+      { from: 'team_lead', to: 'task_list', type: 'team_coord', label: 'manages tasks' },
+      { from: 'team_mate1', to: 'task_list', type: 'team_coord', label: 'claims tasks' },
+      { from: 'team_mate2', to: 'task_list', type: 'team_coord', label: 'claims tasks' },
+      { from: 'team_mate3', to: 'task_list', type: 'team_coord', label: 'claims tasks' },
+
+      // Teammate messaging
+      { from: 'team_mate1', to: 'mailbox', type: 'message', label: 'messages' },
+      { from: 'team_mate2', to: 'mailbox', type: 'message', label: 'messages' },
+      { from: 'team_mate3', to: 'mailbox', type: 'message', label: 'messages' },
+      { from: 'team_lead', to: 'mailbox', type: 'message', label: 'broadcasts' },
+
+      // Tools connections
+      { from: 'explore', to: 'tool_read', type: 'tool_use', label: 'uses' },
+      { from: 'plan', to: 'tool_read', type: 'tool_use', label: 'uses' },
+      { from: 'general', to: 'tool_read', type: 'tool_use', label: 'uses' },
+      { from: 'general', to: 'tool_write', type: 'tool_use', label: 'uses' },
+      { from: 'general', to: 'tool_bash', type: 'tool_use', label: 'uses' },
+      { from: 'core', to: 'tool_mcp', type: 'tool_use', label: 'connects' },
+    ];
+
+    // Connection style config
+    const CONNECTION_STYLES = {
+      delegation:  { color: '#3B82F6', opacity: 0.4, dash: false, width: 2 },
+      skill_load:  { color: '#10B981', opacity: 0.3, dash: true, width: 1.5 },
+      fork:        { color: '#A78BFA', opacity: 0.4, dash: true, width: 1.5 },
+      preload:     { color: '#14B8A6', opacity: 0.3, dash: true, width: 1 },
+      team_create: { color: '#A855F7', opacity: 0.5, dash: false, width: 2.5 },
+      team_spawn:  { color: '#C084FC', opacity: 0.4, dash: false, width: 1.5 },
+      team_coord:  { color: '#D946EF', opacity: 0.3, dash: true, width: 1 },
+      message:     { color: '#F472B6', opacity: 0.25, dash: true, width: 1 },
+      tool_use:    { color: '#FBBF24', opacity: 0.2, dash: true, width: 0.8 },
+    };
+
+    // ─── SCENE SETUP ──────────────────────────────────────────────
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(12, 8, 12);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+    container.appendChild(renderer.domElement);
+
+    // Post-processing bloom
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.8, 0.4, 0.85
+    );
+    composer.addPass(bloomPass);
+
+    // Controls
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.minDistance = 5;
+    controls.maxDistance = 35;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.3;
+    controls.target.set(0, -0.5, 0);
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0x1a1a3e, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.4);
+    dirLight.position.set(10, 15, 10);
+    scene.add(dirLight);
+    const pointLight1 = new THREE.PointLight(0xC9A227, 0.8, 25);
+    pointLight1.position.set(0, 3, 0);
+    scene.add(pointLight1);
+    const pointLight2 = new THREE.PointLight(0x3B82F6, 0.4, 20);
+    pointLight2.position.set(-5, -2, 5);
+    scene.add(pointLight2);
+    const pointLight3 = new THREE.PointLight(0xA855F7, 0.3, 20);
+    pointLight3.position.set(5, -5, -5);
+    scene.add(pointLight3);
+
+    // ─── BACKGROUND PARTICLES ─────────────────────────────────────
+    const bgParticleCount = 2000;
+    const bgParticleGeo = new THREE.BufferGeometry();
+    const bgPositions = new Float32Array(bgParticleCount * 3);
+    for (let i = 0; i < bgParticleCount; i++) {
+      bgPositions[i * 3] = (Math.random() - 0.5) * 80;
+      bgPositions[i * 3 + 1] = (Math.random() - 0.5) * 80;
+      bgPositions[i * 3 + 2] = (Math.random() - 0.5) * 80;
+    }
+    bgParticleGeo.setAttribute('position', new THREE.BufferAttribute(bgPositions, 3));
+    const bgParticleMat = new THREE.PointsMaterial({
+      color: 0x3d3d5c, size: 0.06, transparent: true, opacity: 0.5,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    scene.add(new THREE.Points(bgParticleGeo, bgParticleMat));
+
+    // ─── GRID RINGS ───────────────────────────────────────────────
+    function createRing(radius, y, color, opacity) {
+      const ringGeo = new THREE.RingGeometry(radius - 0.02, radius + 0.02, 128);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity, side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = y;
+      return ring;
+    }
+    const gridGroup = new THREE.Group();
+    gridGroup.add(createRing(5.5, 0.5, 0x3B82F6, 0.08));   // Sub-agent ring
+    gridGroup.add(createRing(8, 3, 0x10B981, 0.06));        // Skills ring
+    gridGroup.add(createRing(5, -4.5, 0xA855F7, 0.06));     // Teams ring
+    scene.add(gridGroup);
+
+    // ─── NODE MESHES ──────────────────────────────────────────────
+    const nodeMap = {};
+    const meshToNode = new Map();
+    const interactables = [];
+    const nodeGroups = { subagents: [], skills: [], teams: [], tools: [], core: [] };
+
+    // Glow sprite texture
+    function createGlowTexture(color) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gradient.addColorStop(0, color + 'CC');
+      gradient.addColorStop(0.3, color + '44');
+      gradient.addColorStop(1, color + '00');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    // Create label sprite
+    function createLabel(text, color, yOffset) {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const fontSize = 28;
+      ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+      const metrics = ctx.measureText(text);
+      const w = Math.ceil(metrics.width) + 20;
+      const h = fontSize + 14;
+      canvas.width = w;
+      canvas.height = h;
+      ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.9;
+      ctx.fillText(text, w / 2, h / 2);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.minFilter = THREE.LinearFilter;
+      const spriteMat = new THREE.SpriteMaterial({
+        map: tex, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      const sprite = new THREE.Sprite(spriteMat);
+      const scale = w / h;
+      sprite.scale.set(scale * 0.7, 0.7, 1);
+      sprite.position.y = yOffset;
+      return sprite;
+    }
+
+    NODES.forEach(node => {
+      const group = new THREE.Group();
+      group.position.set(...node.position);
+
+      // Main sphere
+      const geo = new THREE.SphereGeometry(node.size * 0.35, 32, 32);
+      const mat = new THREE.MeshStandardMaterial({
+        color: node.color,
+        emissive: node.color,
+        emissiveIntensity: node.type === 'core' ? 0.6 : 0.35,
+        roughness: 0.3,
+        metalness: 0.7,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      group.add(mesh);
+
+      // Wireframe shell
+      const wireGeo = new THREE.SphereGeometry(node.size * 0.45, node.type === 'core' ? 24 : 12, node.type === 'core' ? 24 : 12);
+      const wireMat = new THREE.MeshBasicMaterial({
+        color: node.color, wireframe: true,
+        transparent: true, opacity: 0.12,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const wireMesh = new THREE.Mesh(wireGeo, wireMat);
+      group.add(wireMesh);
+
+      // Glow sprite
+      const glowTex = createGlowTexture(node.color);
+      const glowMat = new THREE.SpriteMaterial({
+        map: glowTex, transparent: true, opacity: 0.6,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const glow = new THREE.Sprite(glowMat);
+      glow.scale.set(node.size * 2, node.size * 2, 1);
+      group.add(glow);
+
+      // Label
+      const label = createLabel(node.name, '#FAFAFA', node.size * 0.55 + 0.3);
+      group.add(label);
+
+      // Store references
+      node.group = group;
+      node.mesh = mesh;
+      node.wireMesh = wireMesh;
+      node.glowSprite = glow;
+      node.originalEmissive = node.type === 'core' ? 0.6 : 0.35;
+      nodeMap[node.id] = node;
+      meshToNode.set(mesh, node);
+      interactables.push(mesh);
+
+      // Categorize for layer toggle
+      if (node.type === 'core') nodeGroups.core.push(group);
+      else if (node.type === 'builtin' || node.type === 'custom') nodeGroups.subagents.push(group);
+      else if (node.type === 'skill') nodeGroups.skills.push(group);
+      else if (node.type === 'team') nodeGroups.teams.push(group);
+      else if (node.type === 'tool') nodeGroups.tools.push(group);
+
+      scene.add(group);
+    });
+
+    // ─── CONNECTIONS ──────────────────────────────────────────────
+    const connectionLines = [];
+    const flowParticles = [];
+
+    CONNECTIONS.forEach(conn => {
+      const fromNode = nodeMap[conn.from];
+      const toNode = nodeMap[conn.to];
+      if (!fromNode || !toNode) return;
+
+      const style = CONNECTION_STYLES[conn.type] || CONNECTION_STYLES.delegation;
+      const from = new THREE.Vector3(...fromNode.position);
+      const to = new THREE.Vector3(...toNode.position);
+
+      // Create curved line
+      const mid = from.clone().add(to).multiplyScalar(0.5);
+      const dist = from.distanceTo(to);
+      mid.y += dist * 0.15;
+
+      const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
+      const points = curve.getPoints(40);
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+      const lineMat = new THREE.LineBasicMaterial({
+        color: style.color,
+        transparent: true,
+        opacity: style.opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      if (style.dash) {
+        const dashMat = new THREE.LineDashedMaterial({
+          color: style.color,
+          transparent: true,
+          opacity: style.opacity,
+          dashSize: 0.3,
+          gapSize: 0.15,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const line = new THREE.Line(lineGeo, dashMat);
+        line.computeLineDistances();
+        scene.add(line);
+        connectionLines.push({ line, conn, curve, style });
+      } else {
+        const line = new THREE.Line(lineGeo, lineMat);
+        scene.add(line);
+        connectionLines.push({ line, conn, curve, style });
+      }
+
+      // Flow particles along connection
+      const particleCount = Math.max(1, Math.floor(dist / 3));
+      for (let i = 0; i < particleCount; i++) {
+        const pGeo = new THREE.SphereGeometry(0.04, 6, 6);
+        const pMat = new THREE.MeshBasicMaterial({
+          color: style.color,
+          transparent: true,
+          opacity: 0.7,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const particle = new THREE.Mesh(pGeo, pMat);
+        scene.add(particle);
+        flowParticles.push({
+          mesh: particle,
+          curve,
+          offset: i / particleCount,
+          speed: 0.15 + Math.random() * 0.1,
+          type: conn.type,
+        });
+      }
+    });
+
+    // ─── RAYCASTING ───────────────────────────────────────────────
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    let hoveredNode = null;
+    let selectedNode = null;
+
+    function onMouseMove(event) {
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObjects(interactables);
+
+      const tooltip = document.getElementById('tooltip');
+
+      if (intersects.length > 0) {
+        const hit = intersects[0].object;
+        const node = meshToNode.get(hit);
+        if (node && node !== hoveredNode) {
+          if (hoveredNode) unhoverNode(hoveredNode);
+          hoveredNode = node;
+          hoverNode(node);
+          tooltip.querySelector('.tt-name').textContent = node.name;
+          tooltip.querySelector('.tt-type').textContent = node.type.replace('_', ' ').toUpperCase();
+          tooltip.classList.add('visible');
+        }
+        tooltip.style.left = event.clientX + 16 + 'px';
+        tooltip.style.top = event.clientY - 10 + 'px';
+        renderer.domElement.style.cursor = 'pointer';
+      } else {
+        if (hoveredNode) {
+          unhoverNode(hoveredNode);
+          hoveredNode = null;
+        }
+        tooltip.classList.remove('visible');
+        renderer.domElement.style.cursor = 'default';
+      }
+    }
+
+    function hoverNode(node) {
+      node.mesh.material.emissiveIntensity = 0.9;
+      node.glowSprite.material.opacity = 1.0;
+      node.wireMesh.material.opacity = 0.35;
+      // Highlight connections
+      connectionLines.forEach(cl => {
+        if (cl.conn.from === node.id || cl.conn.to === node.id) {
+          cl.line.material.opacity = Math.min(cl.style.opacity * 3, 0.9);
+        }
+      });
+    }
+
+    function unhoverNode(node) {
+      if (node === selectedNode) return;
+      node.mesh.material.emissiveIntensity = node.originalEmissive;
+      node.glowSprite.material.opacity = 0.6;
+      node.wireMesh.material.opacity = 0.12;
+      connectionLines.forEach(cl => {
+        if (cl.conn.from === node.id || cl.conn.to === node.id) {
+          cl.line.material.opacity = cl.style.opacity;
+        }
+      });
+    }
+
+    function onClick(event) {
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObjects(interactables);
+
+      if (intersects.length > 0) {
+        const node = meshToNode.get(intersects[0].object);
+        if (node) selectNode(node);
+      }
+    }
+
+    function selectNode(node) {
+      if (selectedNode) unhoverNode(selectedNode);
+      selectedNode = node;
+      hoverNode(node);
+      showInfoPanel(node);
+    }
+
+    function showInfoPanel(node) {
+      const panel = document.getElementById('info-panel');
+      document.getElementById('info-panel-title').textContent = node.name;
+      document.getElementById('info-panel-type').textContent = node.type.replace('_', ' ').toUpperCase();
+      document.getElementById('info-panel-type').style.background =
+        `${node.color}22`;
+      document.getElementById('info-panel-type').style.color = node.color;
+
+      let html = `<div class="info-desc">${node.description}</div>`;
+
+      // Details
+      if (node.details) {
+        html += '<div class="info-section"><div class="info-section-title">Details</div><ul class="info-list">';
+        for (const [key, value] of Object.entries(node.details)) {
+          html += `<li><span>${key}</span><span>${value}</span></li>`;
+        }
+        html += '</ul></div>';
+      }
+
+      // Tags
+      if (node.tags) {
+        html += '<div class="info-section"><div class="info-section-title">Tags</div>';
+        node.tags.forEach(tag => {
+          html += `<span class="info-tag">${tag}</span>`;
+        });
+        html += '</div>';
+      }
+
+      // Connections
+      const related = CONNECTIONS.filter(c => c.from === node.id || c.to === node.id);
+      if (related.length > 0) {
+        html += '<div class="info-section"><div class="info-section-title">Connections</div><ul class="info-list">';
+        related.forEach(c => {
+          const otherName = c.from === node.id ? nodeMap[c.to]?.name : nodeMap[c.from]?.name;
+          const direction = c.from === node.id ? '&rarr;' : '&larr;';
+          html += `<li><span>${direction} ${otherName}</span><span class="info-tag highlight">${c.label}</span></li>`;
+        });
+        html += '</ul></div>';
+      }
+
+      document.getElementById('info-panel-body').innerHTML = html;
+      panel.classList.add('visible');
+    }
+
+    window.closeInfoPanel = function() {
+      document.getElementById('info-panel').classList.remove('visible');
+      if (selectedNode) {
+        unhoverNode(selectedNode);
+        selectedNode = null;
+      }
+    };
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeInfoPanel();
+    });
+
+    renderer.domElement.addEventListener('mousemove', onMouseMove);
+    renderer.domElement.addEventListener('click', onClick);
+
+    // ─── LAYER TOGGLES ───────────────────────────────────────────
+    let activeLayer = 'all';
+    let showFlow = true;
+
+    window.toggleLayer = function(layer) {
+      // Update buttons
+      document.querySelectorAll('.ctrl-btn[data-layer]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.layer === layer);
+      });
+
+      if (layer === 'flow') {
+        showFlow = !showFlow;
+        document.querySelector('.ctrl-btn[data-layer="flow"]').classList.toggle('active', showFlow);
+        flowParticles.forEach(p => { p.mesh.visible = showFlow; });
+        return;
+      }
+
+      activeLayer = layer;
+      const visible = {
+        all:       { core: true, subagents: true, skills: true, teams: true, tools: true },
+        subagents: { core: true, subagents: true, skills: false, teams: false, tools: true },
+        skills:    { core: true, subagents: false, skills: true, teams: false, tools: false },
+        teams:     { core: true, subagents: false, skills: false, teams: true, tools: false },
+      }[layer] || { core: true, subagents: true, skills: true, teams: true, tools: true };
+
+      Object.entries(nodeGroups).forEach(([key, groups]) => {
+        groups.forEach(g => { g.visible = visible[key]; });
+      });
+
+      // Hide/show connections based on visible nodes
+      connectionLines.forEach(cl => {
+        const fromVisible = nodeMap[cl.conn.from]?.group.visible;
+        const toVisible = nodeMap[cl.conn.to]?.group.visible;
+        cl.line.visible = fromVisible && toVisible;
+      });
+      flowParticles.forEach(p => {
+        // Check if the connection type's nodes are visible
+        const typeVisible = layer === 'all' || (
+          (layer === 'subagents' && ['delegation', 'tool_use'].includes(p.type)) ||
+          (layer === 'skills' && ['skill_load', 'fork', 'preload'].includes(p.type)) ||
+          (layer === 'teams' && ['team_create', 'team_spawn', 'team_coord', 'message'].includes(p.type))
+        );
+        p.mesh.visible = showFlow && typeVisible;
+      });
+
+      gridGroup.children[0].visible = visible.subagents; // agent ring
+      gridGroup.children[1].visible = visible.skills;    // skill ring
+      gridGroup.children[2].visible = visible.teams;     // team ring
+    };
+
+    window.toggleAutoRotate = function() {
+      controls.autoRotate = !controls.autoRotate;
+      document.querySelector('.ctrl-btn[data-layer="autoRotate"]').classList.toggle('active', controls.autoRotate);
+    };
+
+    // ─── ANIMATION LOOP ──────────────────────────────────────────
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      const dt = clock.getDelta();
+
+      // Animate node wireframes (gentle rotation)
+      NODES.forEach(node => {
+        if (node.wireMesh) {
+          node.wireMesh.rotation.y = t * 0.15 * (node.type === 'core' ? 1 : 0.5);
+          node.wireMesh.rotation.x = Math.sin(t * 0.2) * 0.1;
+        }
+        // Gentle bob for non-core nodes
+        if (node.type !== 'core' && node.group) {
+          node.group.position.y = node.position[1] + Math.sin(t * 0.5 + node.position[0]) * 0.08;
+        }
+        // Core pulse
+        if (node.type === 'core') {
+          const pulse = 0.5 + Math.sin(t * 1.5) * 0.15;
+          node.mesh.material.emissiveIntensity = selectedNode === node ? 0.9 : pulse;
+        }
+      });
+
+      // Animate flow particles
+      flowParticles.forEach(p => {
+        if (!p.mesh.visible) return;
+        const progress = ((t * p.speed + p.offset) % 1);
+        const point = p.curve.getPoint(progress);
+        p.mesh.position.copy(point);
+        p.mesh.material.opacity = 0.3 + Math.sin(progress * Math.PI) * 0.5;
+      });
+
+      // Animate point lights
+      pointLight1.intensity = 0.6 + Math.sin(t * 0.8) * 0.2;
+
+      controls.update();
+      composer.render();
+    }
+
+    // ─── RESIZE ───────────────────────────────────────────────────
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+    });
+
+    // ─── START ────────────────────────────────────────────────────
+    // Hide loading screen
+    setTimeout(() => {
+      document.getElementById('loading').classList.add('hidden');
+    }, 800);
+
+    animate();
+  </script>
+</body>
+</html>
